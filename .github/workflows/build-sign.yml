@@ -1,0 +1,141 @@
+name: Build, scan, sign and attest
+
+# Called once per image by release.yml. The signing certificate names this
+# file, so the cluster policy trusts images signed by this workflow on main
+# and nothing else.
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Path under ghcr.io/OWNER/REPO, empty for the main image
+        type: string
+        default: ''
+      dockerfile:
+        type: string
+        required: true
+      report-only:
+        description: Record critical CVEs in the attestation instead of failing (demo image only)
+        type: boolean
+        default: false
+    outputs:
+      image:
+        value: ${{ jobs.release.outputs.image }}
+      digest:
+        value: ${{ jobs.release.outputs.digest }}
+
+permissions: {}
+
+jobs:
+  release:
+    name: ${{ inputs.name || 'app' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write   # push the image and its signatures
+      id-token: write   # keyless signing through Sigstore
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      NAME: ${{ inputs.name }}
+      DOCKERFILE: ${{ inputs.dockerfile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}${NAME:+/$NAME}"
+          ref="$image:$GITHUB_SHA"
+          docker build --provenance=false --sbom=false -f "$DOCKERFILE" \
+            --build-arg GIT_SHA="$GITHUB_SHA" --build-arg APP_VERSION="${GITHUB_SHA::7}" -t "$ref" .
+          docker push "$ref"
+          # Ask the registry, so the digest is exactly what a puller resolves.
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest == sha256:* ]] || { echo "::error::Could not resolve digest for $ref"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
+          echo "tag=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SBOM (Syft, SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.push.outputs.tag }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: sbom-${{ inputs.name || 'app' }}.spdx.json
+
+      - name: Record scan start
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Scan for vulnerabilities (Grype)
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.push.outputs.tag }}
+          output-format: json
+          output-file: grype.json
+          fail-build: false
+
+      - name: CVE gate
+        env:
+          MODE: ${{ inputs.report-only && '--report-only' || 'enforce' }}
+        run: scripts/cve-gate.sh grype.json "$MODE"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # cosign 2 stores signatures as .sig/.att tags, the format Kyverno's
+          # verifyImages rule reads. See docs/decisions.md.
+          cosign-release: v2.6.6
+
+      - name: Sign the image
+        env: {REF: '${{ steps.push.outputs.ref }}'}
+        run: cosign sign --yes "$REF"
+
+      - name: Attest the SBOM
+        env: {REF: '${{ steps.push.outputs.ref }}'}
+        run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"
+
+      - name: Attest the vulnerability scan
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+          STARTED: ${{ steps.started.outputs.at }}
+        run: |
+          scripts/vuln-predicate.sh grype.json "$STARTED" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > vuln-predicate.json
+          cosign attest --yes --type vuln --predicate vuln-predicate.json "$REF"
+
+      - name: Verify what was just published
+        env: {REF: '${{ steps.push.outputs.ref }}'}
+        run: |
+          identity="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/build-sign.yml@$GITHUB_REF"
+          issuer=https://token.actions.githubusercontent.com
+          cosign verify "$REF" --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" > /dev/null
+          for type in spdxjson vuln; do
+            cosign verify-attestation "$REF" --type "$type" \
+              --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" > /dev/null
+          done
+          echo "Signature, SBOM and scan attestations verify for $REF"
+
+      - name: Summary
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+          MODE: ${{ inputs.report-only && 'report-only (demo image)' || 'enforced' }}
+        run: |
+          {
+            echo "### ${NAME:-app}"
+            echo "- Image: \`$REF\`"
+            echo "- Packages in SBOM: $(jq '.packages | length' sbom.spdx.json)"
+            echo "- Fixable critical CVEs: $(jq '[.matches[] | select(.vulnerability.severity=="Critical" and .vulnerability.fix.state=="fixed")] | length' grype.json) (gate $MODE)"
+            echo "- Signed, with SBOM and scan attestations"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,117 @@
+name: Release
+
+# On main: build, scan, sign and attest two images, add SLSA provenance, then
+# prove in a throwaway cluster that only the clean, signed one is admitted.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  app:
+    uses: ./.github/workflows/build-sign.yml
+    permissions: {contents: read, packages: write, id-token: write}
+    with:
+      dockerfile: Dockerfile
+
+  # A signed image with known critical CVEs, for the admission demo.
+  vulnerable-demo:
+    uses: ./.github/workflows/build-sign.yml
+    permissions: {contents: read, packages: write, id-token: write}
+    with:
+      name: vulnerable-demo
+      dockerfile: demo/vulnerable.Dockerfile
+      report-only: true
+
+  # SLSA Build Level 3 provenance. The generator runs as an isolated reusable
+  # workflow, so the build steps above cannot forge or alter it. It must be
+  # referenced by tag, not digest, for its own verification to work.
+  app-provenance:
+    needs: app
+    permissions: {actions: read, id-token: write, packages: write}
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0
+    with:
+      image: ${{ needs.app.outputs.image }}
+      digest: ${{ needs.app.outputs.digest }}
+      registry-username: ${{ github.actor }}
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
+
+  vulnerable-demo-provenance:
+    needs: vulnerable-demo
+    permissions: {actions: read, id-token: write, packages: write}
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0
+    with:
+      image: ${{ needs.vulnerable-demo.outputs.image }}
+      digest: ${{ needs.vulnerable-demo.outputs.digest }}
+      registry-username: ${{ github.actor }}
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
+
+  admission-demo:
+    name: Admission demo on kind
+    needs: [app, vulnerable-demo, app-provenance, vulnerable-demo-provenance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write   # push the tampered image
+    env:
+      APP: ${{ needs.app.outputs.image }}@${{ needs.app.outputs.digest }}
+      VULNERABLE_IMAGE: ${{ needs.vulnerable-demo.outputs.image }}@${{ needs.vulnerable-demo.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+
+      - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify provenance from outside the build
+        run: slsa-verifier verify-image "$APP" --source-uri "github.com/$GITHUB_REPOSITORY" --source-branch main
+
+      - name: Push a tampered copy of the signed image
+        run: |
+          tampered="ghcr.io/${GITHUB_REPOSITORY,,}/tampered:$GITHUB_SHA"
+          docker build --provenance=false --sbom=false -f demo/tampered.Dockerfile \
+            --build-arg SIGNED_IMAGE="$APP" -t "$tampered" demo
+          docker push "$tampered"
+          echo "TAMPERED_IMAGE=$tampered" >> "$GITHUB_ENV"
+
+      - name: Create a cluster with Kyverno
+        run: |
+          kind create cluster --wait 120s
+          helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.10.0 \
+            --namespace kyverno --create-namespace --wait --timeout 5m
+
+      - name: Try to deploy
+        env:
+          REPOSITORY: ${{ github.repository }}
+          IMAGE_TAG: ${{ github.sha }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/demo.sh 2>&1 | tee demo.log; exit "${PIPESTATUS[0]}"
+
+      - name: Summary
+        if: always()
+        run: |
+          [[ -f demo.log ]] || exit 0
+          { echo '### Admission demo'; echo '```'; sed 's/\x1b\[[0-9;]*m//g' demo.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show diagnostics
+        if: failure()
+        run: |
+          kubectl get clusterpolicy -o wide || true
+          kubectl -n shop get all,events || true
+          kubectl -n kyverno logs deployment/kyverno-admission-controller --tail=200 || true
