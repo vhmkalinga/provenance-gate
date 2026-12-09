@@ -1,0 +1,12 @@
+{
+  "name": "provenance-gate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A container supply chain where the cluster admits only signed, scanned images with build provenance",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=90"
+  }
+}
