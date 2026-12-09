@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    # Opts the namespace into both Kyverno policies.
+    supply-chain/enforce: "true"
+    pod-security.kubernetes.io/enforce: restricted

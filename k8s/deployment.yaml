@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: provenance-gate
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: provenance-gate}
+  template:
+    metadata:
+      labels: {app: provenance-gate}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: ghcr-pull}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          # Replaced with the released tag at deploy time. Kyverno pins it to a digest.
+          image: ghcr.io/vhmkalinga/provenance-gate:IMAGE_TAG
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
