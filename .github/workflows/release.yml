@@ -92,7 +92,7 @@ jobs:
       - name: Create a cluster with Kyverno
         run: |
           kind create cluster --wait 120s
-          helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.10.0 \
+          helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 \
             --namespace kyverno --create-namespace --wait --timeout 5m
 
       - name: Try to deploy

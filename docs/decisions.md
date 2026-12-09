@@ -10,6 +10,7 @@
 | Same CVE rule in CI and in the cluster | An image that passes CI is never surprised at deploy time. | The rule exists twice (jq and JMESPath) and must be changed in both places. |
 | Grype scans the image, Syft writes the SBOM | Grype's distro detection is most reliable on the image. Syft produces the SPDX document that is attested. | The image is read twice. |
 | cosign 2.x, not 3.x | cosign 3 stores signatures as Sigstore bundles by default. Kyverno's `ClusterPolicy` `verifyImages` rule reads the `.sig` and `.att` tags that cosign 2 writes. | Pinned to an older major version. Moving to Kyverno `ImageValidatingPolicy` would remove this constraint. |
+| Kyverno 1.19 (chart 3.9), not 1.20 | Kyverno 1.20 stopped executing legacy `kyverno.io` policy types, including the `ClusterPolicy` used here, and its CLI refuses to load them. 1.19 is the last release line that runs them. | Pinned below the current release until the policies move to `ImageValidatingPolicy` and `ValidatingPolicy`. |
 | Kyverno rather than Sigstore policy-controller | One engine for supply-chain rules and ordinary policy, with a CLI for offline tests. | Kyverno is a larger install. |
 | `mutateDigest: true` | The kubelet pulls exactly the digest that was verified, even if someone moves the tag afterwards. | Deployments show digests, not readable tags. |
 | Opt-in namespaces | System components and add-ons keep working without exemptions. | A workload in an unlabelled namespace is not protected. Pair with a policy that requires the label in production. |
@@ -19,5 +20,5 @@
 ## Not done yet
 
 - **Rescanning.** A scheduled job that rescans the current release and attests a new report, plus a policy rule that rejects scan results older than a set age.
-- **Kyverno `ImageValidatingPolicy`.** The CEL-based successor to `verifyImages`, which reads cosign 3 bundles.
+- **Kyverno `ImageValidatingPolicy`.** The CEL-based successor to `verifyImages`, which reads cosign 3 bundles. Migrating the two policies (with `ValidatingPolicy` for the registry rule) is also what allows moving to Kyverno 1.20 and later.
 - **Requiring the namespace label.** A policy that refuses unlabelled namespaces outside an allowlist.

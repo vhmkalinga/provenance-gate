@@ -37,7 +37,7 @@ The vulnerable case is the interesting one. A signature proves where an image ca
 To run the same demo against your own cluster after a release has published images:
 
 ```bash
-helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.10.0 -n kyverno --create-namespace --wait
+helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 -n kyverno --create-namespace --wait
 ```
 
 ```bash
