@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+test
+docs
+policies
+k8s
+scripts
+demo
