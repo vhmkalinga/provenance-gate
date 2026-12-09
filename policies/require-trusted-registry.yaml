@@ -1,0 +1,36 @@
+# verifyImages only checks images that match its imageReferences. Without this
+# rule, an image from any other registry would skip verification entirely.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-trusted-registry
+  annotations:
+    policies.kyverno.io/title: Require the release registry
+    policies.kyverno.io/category: Supply chain
+    policies.kyverno.io/description: >-
+      In namespaces that opt in, every container must come from this
+      project's GHCR repository, where the signature policy applies.
+spec:
+  background: true
+  rules:
+    - name: release-registry-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchLabels:
+                  supply-chain/enforce: "true"
+      validate:
+        failureAction: Enforce
+        message: >-
+          Images must come from ghcr.io/vhmkalinga/provenance-gate, where
+          signatures, scans and provenance are verified.
+        pattern:
+          spec:
+            =(ephemeralContainers):
+              - image: "ghcr.io/vhmkalinga/provenance-gate:* | ghcr.io/vhmkalinga/provenance-gate@* | ghcr.io/vhmkalinga/provenance-gate/*"
+            =(initContainers):
+              - image: "ghcr.io/vhmkalinga/provenance-gate:* | ghcr.io/vhmkalinga/provenance-gate@* | ghcr.io/vhmkalinga/provenance-gate/*"
+            containers:
+              - image: "ghcr.io/vhmkalinga/provenance-gate:* | ghcr.io/vhmkalinga/provenance-gate@* | ghcr.io/vhmkalinga/provenance-gate/*"

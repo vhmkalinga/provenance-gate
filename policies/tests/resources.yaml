@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: release-tag
+  namespace: shop
+spec:
+  containers:
+    - name: app0
+      image: ghcr.io/vhmkalinga/provenance-gate:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: release-digest
+  namespace: shop
+spec:
+  containers:
+    - name: app0
+      image: ghcr.io/vhmkalinga/provenance-gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: release-subpath
+  namespace: shop
+spec:
+  containers:
+    - name: app0
+      image: ghcr.io/vhmkalinga/provenance-gate/vulnerable-demo:abc
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: docker-hub
+  namespace: shop
+spec:
+  containers:
+    - name: app0
+      image: docker.io/library/nginx:1.27
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lookalike-repository
+  namespace: shop
+spec:
+  containers:
+    - name: app0
+      image: ghcr.io/vhmkalinga/provenance-gate-evil:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sneaky-init-container
+  namespace: shop
+spec:
+  initContainers:
+    - name: init0
+      image: busybox:1.36
+  containers:
+    - name: app0
+      image: ghcr.io/vhmkalinga/provenance-gate:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: not-enforced-namespace
+  namespace: sandbox
+spec:
+  containers:
+    - name: app0
+      image: docker.io/library/nginx:1.27

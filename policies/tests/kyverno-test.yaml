@@ -1,0 +1,28 @@
+# Offline tests for the registry rule: `kyverno test policies/tests`.
+# Signature, scan and provenance checks need a registry and Rekor, so the
+# release workflow tests those against a real cluster instead.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-trusted-registry
+policies:
+  - ../require-trusted-registry.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: require-trusted-registry
+    rule: release-registry-only
+    kind: Pod
+    resources: [release-tag, release-digest, release-subpath]
+    result: pass
+  - policy: require-trusted-registry
+    rule: release-registry-only
+    kind: Pod
+    resources: [docker-hub, lookalike-repository, sneaky-init-container]
+    result: fail
+  - policy: require-trusted-registry
+    rule: release-registry-only
+    kind: Pod
+    resources: [not-enforced-namespace]
+    result: skip
