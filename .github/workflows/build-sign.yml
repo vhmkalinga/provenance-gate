@@ -62,10 +62,12 @@ jobs:
           # Ask the registry, so the digest is exactly what a puller resolves.
           digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
           [[ $digest == sha256:* ]] || { echo "::error::Could not resolve digest for $ref"; exit 1; }
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
-          echo "tag=$ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=$image"
+            echo "digest=$digest"
+            echo "ref=$image@$digest"
+            echo "tag=$ref"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Generate SBOM (Syft, SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
